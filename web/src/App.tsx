@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { InsightItem, ScreenerRow } from './lib/api.ts'
 import type { TapeBody } from './lib/crypto.ts'
@@ -11,6 +11,7 @@ import { EMPTY_MOOD, type NewsMood } from './lib/mood.ts'
 import { gsap, prefersReducedMotion, useGSAP } from './lib/motion.ts'
 import { easyOf, readOf } from './lib/read.ts'
 import { dailyLine, priorLine, sinceLine } from './lib/script.ts'
+import { currentTheme, setTheme, type Theme } from './lib/theme.ts'
 import { readWatch, writeWatch, type CoinChoice, type StockChoice, type Watch } from './lib/watch.ts'
 import { Brand } from './ui/Brand.tsx'
 import { Intro } from './ui/Intro.tsx'
@@ -21,8 +22,11 @@ import { Tour } from './ui/Tour.tsx'
 import { Scoreboard } from './views/Scoreboard.tsx'
 import { Screener } from './views/Screener.tsx'
 
+// The Memes view carries lightweight-charts; load it only when opened.
+const Memes = lazy(() => import('./views/Memes.tsx').then((m) => ({ default: m.Memes })))
+
 type Mode = 'easy' | 'advanced'
-type View = 'screener' | 'desk' | 'oracle'
+type View = 'screener' | 'desk' | 'oracle' | 'memes'
 
 const DEFAULT_WATCH: Watch = { stocks: [], cryptos: ['bitcoin', 'ethereum', 'solana'] }
 
@@ -34,7 +38,7 @@ function storedMode(): Mode {
 
 function initialView(): View {
   const query = new URLSearchParams(window.location.search).get('view')
-  if (query === 'desk' || query === 'oracle' || query === 'screener') return query
+  if (query === 'desk' || query === 'oracle' || query === 'screener' || query === 'memes') return query
   if (new URLSearchParams(window.location.search).get('tour') === '1') return 'desk'
   return 'screener'
 }
@@ -72,6 +76,7 @@ function initialTourDismissed() {
 
 export default function App() {
   const [view, setView] = useState<View>(initialView)
+  const [theme, setThemeState] = useState<Theme>(currentTheme)
   const [watch, setWatch] = useState<Watch>(() => readWatch() ?? DEFAULT_WATCH)
   const [entered, setEntered] = useState(() => !introPending())
   const [editing, setEditing] = useState(false)
@@ -448,6 +453,7 @@ export default function App() {
                     ['screener', 'Screener'],
                     ['desk', 'Desk'],
                     ['oracle', 'Oracle & Treasuries'],
+                    ['memes', 'Memes'],
                   ] as [View, string][]
                 ).map(([key, label]) => (
                   <button
@@ -471,6 +477,20 @@ export default function App() {
                   </button>
                 </div>
               ) : null}
+              <button
+                type="button"
+                className="btn theme-toggle"
+                aria-pressed={theme === 'dark'}
+                aria-label="Night mode"
+                title={theme === 'dark' ? 'Switch to day mode' : 'Switch to night mode'}
+                onClick={() => {
+                  const next = theme === 'dark' ? 'light' : 'dark'
+                  setTheme(next)
+                  setThemeState(next)
+                }}
+              >
+                <span aria-hidden="true">{theme === 'dark' ? '☀' : '☾'}</span>
+              </button>
               <button type="button" className="btn" onClick={() => setEditing(true)} disabled={!catalog}>
                 Following
               </button>
@@ -490,6 +510,10 @@ export default function App() {
 
           {view === 'screener' ? (
             <Screener onOpenRow={openScreenerRow} onOpenCoinChoice={openCoinChoice} />
+          ) : view === 'memes' ? (
+            <Suspense fallback={<p className="book-wait">Loading memes…</p>}>
+              <Memes />
+            </Suspense>
           ) : view === 'oracle' ? (
             <div className="oracle-wrap">
               <Scoreboard />
