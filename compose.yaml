@@ -2,9 +2,10 @@
 #   web      http://127.0.0.1:8080   (nginx, proxies /api to the api)
 #   api      http://127.0.0.1:8787   (/health, /desk, /snapshots)
 #   recorder writes a CoinGecko snapshot to ./data every 15 minutes
+#   memes    samples new Solana memecoin pools into ./data/memes.sqlite every 5 minutes
 #   ts       profile "public": Tailscale Funnel → http://web:8080 only
 #            (do not start until a key exists in TS_AUTHKEY_DIR)
-# The API key comes from .env (copy .env.example). It is only passed to api and recorder.
+# The API key comes from .env (copy .env.example). It is only passed to api, recorder and memes.
 x-hard: &hard
   read_only: true
   tmpfs:
@@ -53,6 +54,11 @@ services:
   recorder:
     <<: *rust
     command: ["record"]
+  # Memecoin liquidity sampler: every 5 min stores reserve, MC and volume of new Solana pools in data/memes.sqlite
+  # (read by /api/memes/rotation). MEMES_INTERVAL_SEC in .env changes the period (minimum 60).
+  memes:
+    <<: *rust
+    command: ["memes"]
   # Devnet anchoring tool: docker compose run --rm anchor send --kind live
   # The devnet keypair lives outside the repo (KEYPAIR_DIR, default ./keys, gitignored).
   anchor:

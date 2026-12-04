@@ -1,5 +1,6 @@
 //! HTTP surface: `/health`, `/desk`, `/snapshots`, `/status`, `/backfill`, `/oracle`, and the MacroStrategy
-//! routes `/catalog`, `/news`, `/community`, `/tape`, `/weekend` ported from the former Node API.
+//! routes `/catalog`, `/news`, `/community`, `/tape`, `/weekend` ported from the former Node API, and the
+//! memecoin routes `/memes/new`, `/memes/ohlcv`, `/memes/rotation`.
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
@@ -316,6 +317,50 @@ async fn community(State(state): State<Arc<AppState>>, Query(params): Query<Para
     Json(crate::community::load_community(&state.cg, param(&params, "symbol"), crypto).await).into_response()
 }
 
+/// `/memes/new?hours=1|4|12|24`: Solana pools created in that window with real reserve, by 24 h volume.
+async fn memes_new(State(state): State<Arc<AppState>>, Query(params): Query<Params>) -> Response {
+    let Some(hours) = crate::memes::valid_hours(param(&params, "hours")) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "message": "hours is 1, 4, 12, or 24." }))).into_response();
+    };
+    match crate::memes::load_new(&state.cg, hours, Duration::from_secs(60)).await {
+        Ok(rows) => Json(json!({ "hours": hours, "capturedAt": iso(state.cg.now_ts()), "minReserveUsd": crate::memes::MIN_RESERVE_USD, "rows": rows })).into_response(),
+        Err(error) => api_error(error),
+    }
+}
+
+/// `/memes/ohlcv?pool=&tf=5m|15m|1h|4h|1d`: pool candles plus the supply that turns them into market-cap candles.
+async fn memes_ohlcv(State(state): State<Arc<AppState>>, Query(params): Query<Params>) -> Response {
+    let bad = |message: &str| (StatusCode::BAD_REQUEST, Json(json!({ "message": message }))).into_response();
+    let Some(tf) = crate::memes::Tf::parse(param(&params, "tf")) else {
+        return bad("tf is 5m, 15m, 1h, 4h, or 1d.");
+    };
+    let pool = param(&params, "pool");
+    if !crate::tape::is_base58_address(pool) {
+        return bad("That is not a Solana pool address.");
+    }
+    match crate::memes::load_ohlcv(&state.cg, pool, tf).await {
+        Ok(body) => Json(body).into_response(),
+        Err(error) => api_error(error),
+    }
+}
+
+/// `/memes/rotation?hours=1|4|12|24`: liquidity changes per column, read only from the local sampler history.
+async fn memes_rotation(State(state): State<Arc<AppState>>, Query(params): Query<Params>) -> Response {
+    let Some(hours) = crate::memes::valid_hours(param(&params, "hours")) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "message": "hours is 1, 4, 12, or 24." }))).into_response();
+    };
+    let now_ms = state.cg.now_ms();
+    let path = crate::memes::db_path();
+    match tokio::task::spawn_blocking(move || crate::memes::load_rotation(&path, hours, now_ms)).await {
+        Ok(Ok(body)) => Json(body).into_response(),
+        Ok(Err(error)) => {
+            eprintln!("memes rotation: {error}");
+            (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "message": "The liquidity history could not be read." }))).into_response()
+        }
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "message": "The liquidity history could not be read." }))).into_response(),
+    }
+}
+
 async fn tape(State(state): State<Arc<AppState>>, Query(params): Query<Params>) -> Response {
     let bad = |message: &str| (StatusCode::BAD_REQUEST, Json(json!({ "message": message }))).into_response();
     let Some(tf) = crate::tape::Timeframe::parse(param(&params, "tf")) else {
@@ -447,6 +492,9 @@ fn routes(state: Arc<AppState>) -> Router {
         .route("/community", get(community))
         .route("/tape", get(tape))
         .route("/weekend", get(weekend))
+        .route("/memes/new", get(memes_new))
+        .route("/memes/ohlcv", get(memes_ohlcv))
+        .route("/memes/rotation", get(memes_rotation))
         .fallback(not_found)
         .layer(middleware::from_fn(only_get_head))
         .layer(middleware::map_response(cors))

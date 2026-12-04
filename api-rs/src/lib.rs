@@ -8,6 +8,7 @@ pub mod cg;
 pub mod desk;
 pub mod env;
 pub mod insights;
+pub mod memes;
 pub mod oracle;
 pub mod score;
 pub mod screener;
